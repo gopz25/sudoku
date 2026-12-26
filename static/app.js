@@ -22,6 +22,7 @@
     undoStack: [],
     redoStack: [],
     animating: false,
+    celebrated: false,
     prefs: {
       peers: true,
       same: true,
@@ -326,6 +327,7 @@
     if (state.grid[r][c] === 0 && state.notes[r][c] === 0) return;
 
     pushUndo();
+    state.celebrated = false;
     state.grid[r][c] = 0;
     state.notes[r][c] = 0;
     state.solvedMask[r][c] = false;
@@ -335,23 +337,173 @@
     renderBoard();
   }
 
-  function checkCompletion() {
+  function isBoardSolvedLocally(grid) {
+    const rowMask = Array(9).fill(0);
+    const colMask = Array(9).fill(0);
+    const boxMask = Array(9).fill(0);
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 9; c++) {
-        if (state.grid[r][c] === 0) return;
+        const v = grid[r][c];
+        if (v < 1 || v > 9) return false;
+        const bit = 1 << (v - 1);
+        const b = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+        rowMask[r] |= bit;
+        colMask[c] |= bit;
+        boxMask[b] |= bit;
       }
     }
-    const conflicts = computeConflicts(state.grid);
-    for (let r = 0; r < 9; r++) {
-      for (let c = 0; c < 9; c++) {
-        if (conflicts[r][c]) return;
+    for (let i = 0; i < 9; i++) {
+      if (rowMask[i] !== 0x1ff || colMask[i] !== 0x1ff || boxMask[i] !== 0x1ff) {
+        return false;
       }
     }
+    return true;
+  }
+
+  function launchConfetti() {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+    const existing = document.querySelector(".confetti-canvas");
+    if (existing) existing.remove();
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "confetti-canvas";
+    canvas.setAttribute("aria-hidden", "true");
+    document.body.appendChild(canvas);
+
+    const ctx = canvas.getContext("2d");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const resize = () => {
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+
+    const palettes = {
+      paper: ["#c62828", "#b4532a", "#2a6f4e", "#d49b27", "#22548a", "#1f2937"],
+      nordic: ["#c62828", "#186a7a", "#1c7c54", "#e09f3e", "#3d5a80", "#ee6c4d"],
+      kintsugi: ["#ff5c5c", "#d8ae5b", "#7cc59a", "#f4efe6", "#e07a5f", "#c99d49"],
+      sage: ["#c62828", "#2d6a4f", "#d49b27", "#1c5f78", "#52b788", "#e76f51"],
+    };
+    const colors = palettes[state.theme] || palettes.paper;
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const pieces = [];
+    const total = 150;
+
+    for (let i = 0; i < total; i++) {
+      const side = i % 3;
+      let x, y, vx, vy;
+      if (side === 0) {
+        x = w * 0.08 + Math.random() * 40;
+        y = h * 0.62;
+        vx = 4 + Math.random() * 9;
+        vy = -(9 + Math.random() * 10);
+      } else if (side === 1) {
+        x = w * 0.92 - Math.random() * 40;
+        y = h * 0.62;
+        vx = -(4 + Math.random() * 9);
+        vy = -(9 + Math.random() * 10);
+      } else {
+        x = Math.random() * w;
+        y = -12 - Math.random() * 60;
+        vx = (Math.random() - 0.5) * 4;
+        vy = 2 + Math.random() * 4;
+      }
+      pieces.push({
+        x,
+        y,
+        vx,
+        vy,
+        size: 6 + Math.random() * 6,
+        aspect: 0.45 + Math.random() * 0.45,
+        color: colors[i % colors.length],
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 0.24,
+        tilt: Math.random() * Math.PI * 2,
+        vtilt: 0.08 + Math.random() * 0.14,
+        shape: i % 5 === 0 ? "circle" : "rect",
+      });
+    }
+
+    const start = performance.now();
+    const duration = 3100;
+
+    const frame = (now) => {
+      const elapsed = now - start;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+      const alpha = elapsed > duration - 700 ? Math.max(0, (duration - elapsed) / 700) : 1;
+      let alive = false;
+
+      for (const p of pieces) {
+        p.vy += 0.24; // gravity
+        p.vx *= 0.99; // air drag
+        p.x += p.vx + Math.sin(p.tilt) * 0.7;
+        p.y += p.vy;
+        p.rot += p.vrot;
+        p.tilt += p.vtilt;
+
+        if (p.y < window.innerHeight + 30 && alpha > 0.01) {
+          alive = true;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.scale(1, Math.cos(p.tilt));
+          ctx.fillStyle = p.color;
+          if (p.shape === "circle") {
+            ctx.beginPath();
+            ctx.arc(0, 0, p.size * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillRect(-p.size / 2, -(p.size * p.aspect) / 2, p.size, p.size * p.aspect);
+          }
+          ctx.restore();
+        }
+      }
+
+      if (alive && elapsed < duration) {
+        requestAnimationFrame(frame);
+      } else {
+        canvas.remove();
+      }
+    };
+
+    requestAnimationFrame(frame);
+  }
+
+  async function verifyAndCelebrate(badge, message, forceReplay = false) {
+    if (!isBoardSolvedLocally(state.grid)) return false;
+
+    let verified = true;
+    try {
+      const check = await apiPost("/api/validate", { grid: state.grid });
+      verified = Boolean(check && check.ok && check.valid && check.solved);
+    } catch {
+      // Fall back to strict local full-board bitmask verification if server is unreachable
+      verified = isBoardSolvedLocally(state.grid);
+    }
+
+    if (!verified) return false;
+
     stopTimer();
-    setFeedback(
-      "success",
-      "Completed",
-      `Solved cleanly in ${formatTime(state.elapsedSec)} with ${state.mistakes} mistake${state.mistakes === 1 ? "" : "s"}.`
+    setFeedback("success", badge, message);
+    if (!state.celebrated || forceReplay) {
+      state.celebrated = true;
+      launchConfetti();
+    }
+    return true;
+  }
+
+  async function checkCompletion() {
+    if (!isBoardSolvedLocally(state.grid)) return;
+    await verifyAndCelebrate(
+      "Solved & Verified",
+      `Solved cleanly in ${formatTime(state.elapsedSec)} with ${state.mistakes} mistake${state.mistakes === 1 ? "" : "s"}!`
     );
   }
 
@@ -390,6 +542,7 @@
 
   function loadPuzzle(grid, solution = null, badge = "Loaded", message = "Puzzle ready.") {
     state.animating = false;
+    state.celebrated = false;
     state.grid = cloneGrid(grid);
     state.givens = grid.map((row) => row.map((v) => v !== 0));
     state.solvedMask = createEmptyBoolGrid();
@@ -492,6 +645,7 @@
       }
 
       stopTimer();
+      const solvedMsg = `Solved & verified in ${data.elapsed_ms.toFixed(2)} ms (${data.nodes} search nodes).`;
       if (state.prefs.animate && toFill.length > 0 && toFill.length <= 64) {
         state.animating = true;
         let idx = 0;
@@ -499,11 +653,7 @@
           if (!state.animating || idx >= toFill.length) {
             state.animating = false;
             renderBoard();
-            setFeedback(
-              "success",
-              "Solved",
-              `Solved in ${data.elapsed_ms.toFixed(2)} ms (${data.nodes} search nodes).`
-            );
+            verifyAndCelebrate("Solved & Verified", solvedMsg);
             return;
           }
           const batch = Math.max(1, Math.ceil(toFill.length / 24));
@@ -524,11 +674,7 @@
           state.solvedMask[r][c] = true;
         }
         renderBoard();
-        setFeedback(
-          "success",
-          "Solved",
-          `Solved in ${data.elapsed_ms.toFixed(2)} ms (${data.nodes} search nodes).`
-        );
+        verifyAndCelebrate("Solved & Verified", solvedMsg);
       }
     } catch {
       setFeedback("error", "Error", "Failed to communicate with solver API.");
@@ -572,7 +718,10 @@
       if (!data.valid) {
         setFeedback("error", "Conflicts", `${data.conflicts.length} conflicting cell(s) highlighted.`);
       } else if (data.solved) {
-        setFeedback("success", "Valid", "Complete and valid Sudoku solution!");
+        stopTimer();
+        setFeedback("success", "Solved & Verified", "Complete and verified Sudoku solution!");
+        state.celebrated = true;
+        launchConfetti();
       } else if (!data.solvable) {
         setFeedback("error", "Dead End", "No duplicates yet, but this board has no valid solution.");
       } else if (data.unique) {
@@ -661,6 +810,7 @@
       state.grid = prev.grid;
       state.notes = prev.notes;
       state.solvedMask = prev.solvedMask;
+      if (!isBoardSolvedLocally(state.grid)) state.celebrated = false;
       renderBoard();
     });
 
@@ -675,6 +825,7 @@
       state.grid = next.grid;
       state.notes = next.notes;
       state.solvedMask = next.solvedMask;
+      if (!isBoardSolvedLocally(state.grid)) state.celebrated = false;
       renderBoard();
     });
 
