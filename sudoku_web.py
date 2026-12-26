@@ -1,112 +1,252 @@
-from flask import Flask, render_template_string, request, jsonify
-from sudoku_solver import validate_sudoku, solve_sudoku, count_unsolved
+"""Flask web application for the optimized Sudoku solver and interactive UI."""
 
-app = Flask(__name__)
+from __future__ import annotations
 
-HTML = '''
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Sudoku Beautifier</title>
-  <style>
-    body { background: linear-gradient(120deg, #0f253e, #1e4d7b); font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #fff; margin: 0; }
-    h1 { text-align: center; margin-top: 1rem; font-size: 2rem; }
-    .container { max-width: 980px; margin: 1rem auto 3rem; background: rgba(0,0,0,0.35); border-radius: 16px; padding: 1.2rem; box-shadow: 0 16px 34px rgba(0,0,0,0.4); }
-    .grid { display: grid; grid-template-columns: repeat(9, 1fr); grid-gap: 5px; margin-bottom: 1rem; }
-    .grid input { width: 100%; aspect-ratio: 1 / 1; border: 2px solid #3b5f8d; background: rgba(255,255,255,0.12); color: #fff; font-size: 1.1rem; text-align: center; border-radius: 6px; }
-    .grid input:focus { outline: 2px solid #ffd54f; background: rgba(255,255,255,0.25); }
-    .grid div { border: 2px solid transparent; }
-    .grid div:nth-child(3n) { border-right: 2px solid #3174b7; }
-    .grid div:nth-child(n+19):nth-child(-n+27), .grid div:nth-child(n+46):nth-child(-n+54) { border-bottom: 2px solid #3174b7; }
-    .grid div:nth-child(9n+1) { border-left: 2px solid #3174b7; }
-    .grid div:nth-child(-n+9) { border-top: 2px solid #3174b7; }
-    .controls { text-align: center; margin-bottom: 1rem; }
-    button { margin: 0 .3rem; padding: .7rem 1.2rem; font-weight: bold; border: none; border-radius: 10px; cursor: pointer; color:#0f253e; background:#ffd54f; transition: filter .2s ease; }
-    button:hover { filter: brightness(1.08); }
-    .secondary { background: #fff; color: #0f253e; }
-    #status { color: #e5f2ff; margin-top: 1rem; text-align: center; font-weight:600; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <h1>Sudoku Solver UI</h1>
-    <div class="grid" id="board"></div>
-    <div class="controls">
-      <button id="solve">Solve</button>
-      <button id="clear" class="secondary">Clear</button>
-      <button id="random" class="secondary">Load Example</button>
-    </div>
-    <div id="status">Enter puzzle values and click Solve.</div>
-  </div>
+import os
+import time
+from typing import Any, List, Optional, Tuple
 
-  <script>
-    const board = document.getElementById('board');
-    const status = document.getElementById('status');
-    const initial = [
-      [3,0,0,0,0,0,0,0,0],
-      [0,0,0,0,3,8,0,0,9],
-      [0,7,0,2,6,0,0,0,5],
-      [0,5,0,0,0,0,0,3,1],
-      [8,0,3,0,9,0,7,0,6],
-      [2,6,0,0,0,0,0,9,0],
-      [5,0,0,0,2,6,0,8,0],
-      [6,0,0,1,5,0,0,0,0],
-      [0,0,0,0,0,0,0,0,3]
-    ];
+from flask import Flask, jsonify, render_template, request
 
-    const cells=[];
-    for(let i=0;i<81;i++){ const cell=document.createElement('input'); cell.type='text'; cell.maxLength='1'; cell.pattern='[1-9]';
-      cell.addEventListener('input',()=>{ cell.value=cell.value.replace(/[^1-9]/g,''); });
-      board.appendChild(cell); cells.push(cell); }
+from sudoku_solver import (
+    DEFAULT_PUZZLE,
+    DIFFICULTY_REMOVALS,
+    Grid,
+    count_solutions,
+    count_unsolved,
+    generate_puzzle,
+    get_hint,
+    grid_to_string,
+    parse_puzzle_string,
+    solve_with_stats,
+    validate_sudoku,
+)
 
-    function readBoard(){ return Array.from({length:9},(_,r)=>Array.from({length:9},(_,c)=>{
-      const val = cells[r*9+c].value.trim();
-      return val ? parseInt(val,10) : 0;
-    })); }
+app = Flask(__name__, template_folder="templates", static_folder="static")
 
-    function writeBoard(mat){ mat.forEach((row,r)=>row.forEach((v,c)=>{ cells[r*9+c].value=v===0?'':v; })); }
 
-    document.getElementById('clear').onclick=()=>{ cells.forEach(c=>c.value=''); status.textContent='Cleared.'; };
-    document.getElementById('random').onclick=()=>{ writeBoard(initial); status.textContent='Example loaded.'; };
+def _parse_grid_payload(body: Any) -> Tuple[Optional[Grid], Optional[str]]:
+    """Validate and extract a 9x9 integer grid (values 0..9) from a JSON body."""
+    if not isinstance(body, dict):
+        return None, "Request body must be a JSON object"
+    grid = body.get("grid")
+    if not isinstance(grid, list) or len(grid) != 9:
+        return None, "Grid must be a 9x9 array"
 
-    document.getElementById('solve').onclick=async()=>{
-      const grid=readBoard();
-      const resp = await fetch('/api/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grid})});
-      const data = await resp.json();
-      if(data.ok){ writeBoard(data.solution); status.textContent='Solved ✅'; }
-      else { status.textContent = 'Error: '+data.error; }
-    };
+    cleaned: Grid = []
+    for row in grid:
+        if not isinstance(row, list) or len(row) != 9:
+            return None, "Each row in grid must be an array of length 9"
+        clean_row: List[int] = []
+        for val in row:
+            if type(val) is not int or not (0 <= val <= 9):
+                return None, "Each cell value must be an integer between 0 and 9"
+            clean_row.append(val)
+        cleaned.append(clean_row)
+    return cleaned, None
 
-    writeBoard(initial);
-  </script>
-</body>
-</html>
-'''
 
-@app.route('/')
+def _find_conflicts(grid: Grid) -> List[List[int]]:
+    """Return sorted [row, col] coordinates of cells violating Sudoku constraints."""
+    bad = set()
+    # Rows
+    for r in range(9):
+        seen: dict[int, List[int]] = {}
+        for c in range(9):
+            v = grid[r][c]
+            if v != 0:
+                seen.setdefault(v, []).append(c)
+        for cols in seen.values():
+            if len(cols) > 1:
+                for c in cols:
+                    bad.add((r, c))
+    # Columns
+    for c in range(9):
+        seen = {}
+        for r in range(9):
+            v = grid[r][c]
+            if v != 0:
+                seen.setdefault(v, []).append(r)
+        for rows in seen.values():
+            if len(rows) > 1:
+                for r in rows:
+                    bad.add((r, c))
+    # 3x3 Boxes
+    for br in range(0, 9, 3):
+        for bc in range(0, 9, 3):
+            seen_box: dict[int, List[Tuple[int, int]]] = {}
+            for r in range(br, br + 3):
+                for c in range(bc, bc + 3):
+                    v = grid[r][c]
+                    if v != 0:
+                        seen_box.setdefault(v, []).append((r, c))
+            for coords in seen_box.values():
+                if len(coords) > 1:
+                    bad.update(coords)
+
+    return [[r, c] for r, c in sorted(bad)]
+
+
+@app.route("/")
 def index():
-    return render_template_string(HTML)
+    return render_template("index.html")
 
-@app.route('/api/solve', methods=['POST'])
+
+@app.route("/api/example", methods=["GET"])
+def api_example():
+    return jsonify(
+        ok=True,
+        puzzle=[row[:] for row in DEFAULT_PUZZLE],
+        unsolved=count_unsolved(DEFAULT_PUZZLE),
+        puzzle_string=grid_to_string(DEFAULT_PUZZLE),
+    )
+
+
+@app.route("/api/generate", methods=["POST"])
+def api_generate():
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify(ok=False, error="Request body must be a JSON object"), 400
+
+    difficulty = str(body.get("difficulty", "medium")).strip().lower()
+    if difficulty not in DIFFICULTY_REMOVALS:
+        return (
+            jsonify(
+                ok=False,
+                error="Difficulty must be easy, medium, hard, or expert",
+            ),
+            400,
+        )
+
+    t0 = time.perf_counter()
+    puzzle, solution = generate_puzzle(difficulty)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    unsolved = count_unsolved(puzzle)
+
+    return jsonify(
+        ok=True,
+        difficulty="medium" if difficulty == "med" else difficulty,
+        puzzle=puzzle,
+        solution=solution,
+        clues=81 - unsolved,
+        unsolved=unsolved,
+        elapsed_ms=elapsed_ms,
+        puzzle_string=grid_to_string(puzzle),
+    )
+
+
+@app.route("/api/solve", methods=["POST"])
 def api_solve():
-    body = request.get_json(force=True)
-    grid = body.get('grid')
-    if not isinstance(grid, list) or len(grid) != 9 or any(len(row) != 9 for row in grid if isinstance(row, list)):
-        return jsonify(ok=False, error='Grid must be 9x9'), 400
+    body = request.get_json(silent=True)
+    grid, err = _parse_grid_payload(body)
+    if err or grid is None:
+        return jsonify(ok=False, error=err or "Invalid request"), 400
+
+    if not validate_sudoku(grid):
+        return (
+            jsonify(
+                ok=False,
+                error="Invalid Sudoku: conflicting digits found",
+                conflicts=_find_conflicts(grid),
+            ),
+            400,
+        )
+
+    solving = [row[:] for row in grid]
+    solved, stats = solve_with_stats(solving)
+    if not solved:
+        return jsonify(ok=False, error="No solution exists for this Sudoku"), 400
+
+    return jsonify(
+        ok=True,
+        solution=solving,
+        unsolved_initial=count_unsolved(grid),
+        unsolved_final=count_unsolved(solving),
+        elapsed_ms=stats["elapsed_ms"],
+        nodes=stats["nodes"],
+        solution_string=grid_to_string(solving),
+    )
+
+
+@app.route("/api/hint", methods=["POST"])
+def api_hint():
+    body = request.get_json(silent=True)
+    grid, err = _parse_grid_payload(body)
+    if err or grid is None:
+        return jsonify(ok=False, error=err or "Invalid request"), 400
+
+    if not validate_sudoku(grid):
+        return (
+            jsonify(
+                ok=False,
+                error="Resolve highlighted conflicts before requesting a hint",
+                conflicts=_find_conflicts(grid),
+            ),
+            400,
+        )
+
+    if count_unsolved(grid) == 0:
+        return jsonify(ok=False, error="Puzzle is already solved"), 400
+
+    hint = get_hint(grid)
+    if hint is None:
+        return jsonify(ok=False, error="Current board state has no valid solution"), 400
+
+    return jsonify(ok=True, hint=hint)
+
+
+@app.route("/api/validate", methods=["POST"])
+def api_validate():
+    body = request.get_json(silent=True)
+    grid, err = _parse_grid_payload(body)
+    if err or grid is None:
+        return jsonify(ok=False, error=err or "Invalid request"), 400
+
+    conflicts = _find_conflicts(grid)
+    valid = len(conflicts) == 0
+    unsolved = count_unsolved(grid)
+    solvable = False
+    unique = False
+    if valid:
+        solutions = count_solutions(grid, limit=2)
+        solvable = solutions >= 1
+        unique = solutions == 1
+
+    return jsonify(
+        ok=True,
+        valid=valid,
+        conflicts=conflicts,
+        unsolved=unsolved,
+        solved=valid and unsolved == 0,
+        solvable=solvable,
+        unique=unique,
+    )
+
+
+@app.route("/api/import", methods=["POST"])
+def api_import():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("puzzle"), str):
+        return jsonify(ok=False, error="Provide a 'puzzle' string of 81 cells"), 400
 
     try:
-        if not validate_sudoku(grid):
-            return jsonify(ok=False, error='Invalid Sudoku: duplicates found'), 400
+        grid = parse_puzzle_string(body["puzzle"])
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
 
-        solving = [row[:] for row in grid]
-        if not solve_sudoku(solving):
-            return jsonify(ok=False, error='Unable to solve this Sudoku'), 400
+    conflicts = _find_conflicts(grid)
+    return jsonify(
+        ok=True,
+        puzzle=grid,
+        valid=len(conflicts) == 0,
+        conflicts=conflicts,
+        unsolved=count_unsolved(grid),
+        puzzle_string=grid_to_string(grid),
+    )
 
-        return jsonify(ok=True, solution=solving, unsolved_initial=count_unsolved(grid), unsolved_final=count_unsolved(solving))
-    except Exception as ex:
-        return jsonify(ok=False, error=str(ex)), 500
 
-if __name__ == '__main__':
-    app.run(debug=True)
+if __name__ == "__main__":
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "5000"))
+    debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    app.run(host=host, port=port, debug=debug)

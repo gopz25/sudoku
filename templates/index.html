@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sudoku Studio — Fast Solver &amp; Interactive Puzzle</title>
+  <meta name="description" content="Play and solve Sudoku puzzles with an ultra-fast bitmask MRV solver, smart logical hints, pencil marks, and four curated visual themes." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span>
+          <span></span><span></span><span></span>
+          <span></span><span></span><span></span>
+        </div>
+        <div>
+          <h1 class="brand-title">Sudoku Studio</h1>
+          <p class="brand-sub">Bitmask + MRV Engine</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <nav class="theme-switcher" aria-label="Visual theme options">
+          <button type="button" class="theme-chip is-active" data-theme-pick="paper" title="Editorial Paper theme">
+            <span class="swatch swatch-paper"></span>
+            <span>Paper</span>
+          </button>
+          <button type="button" class="theme-chip" data-theme-pick="nordic" title="Nordic Studio theme">
+            <span class="swatch swatch-nordic"></span>
+            <span>Nordic</span>
+          </button>
+          <button type="button" class="theme-chip" data-theme-pick="kintsugi" title="Kintsugi Ink dark theme">
+            <span class="swatch swatch-kintsugi"></span>
+            <span>Kintsugi</span>
+          </button>
+          <button type="button" class="theme-chip" data-theme-pick="sage" title="Botanical Sage theme">
+            <span class="swatch swatch-sage"></span>
+            <span>Sage</span>
+          </button>
+        </nav>
+
+        <button type="button" id="btn-settings" class="icon-btn" aria-expanded="false" aria-controls="settings-panel" title="Board preferences">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+          <span class="sr-only">Preferences</span>
+        </button>
+      </div>
+    </header>
+
+    <section id="settings-panel" class="settings-drawer" hidden aria-label="Board preferences">
+      <div class="settings-grid">
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-peers" checked />
+          <span>Highlight row, column &amp; box</span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-same" checked />
+          <span>Highlight matching digits</span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-conflicts" checked />
+          <span>Real-time conflict check</span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-autonotes-clean" checked />
+          <span>Auto-clear peer notes</span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-timer" checked />
+          <span>Show timer</span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-animate" checked />
+          <span>Animate solution reveal</span>
+        </label>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="board-column" aria-label="Sudoku board area">
+        <div class="meta-bar">
+          <div class="mode-switch" role="tablist" aria-label="Mode">
+            <button type="button" id="mode-play" class="mode-btn is-active" role="tab" aria-selected="true">Play</button>
+            <button type="button" id="mode-solver" class="mode-btn" role="tab" aria-selected="false">Solver</button>
+          </div>
+
+          <div class="stats-group">
+            <span class="stat-pill" id="stat-remaining">
+              <span class="stat-label">Left</span>
+              <strong id="remaining-count">54</strong>
+            </span>
+            <span class="stat-pill" id="stat-mistakes">
+              <span class="stat-label">Mistakes</span>
+              <strong id="mistake-count">0</strong>
+            </span>
+            <button type="button" class="stat-pill stat-timer" id="btn-timer" title="Click to pause or resume timer">
+              <span class="stat-label" id="timer-icon">⏱</span>
+              <strong id="timer-display">00:00</strong>
+            </button>
+          </div>
+        </div>
+
+        <div class="board-stage">
+          <div id="sudoku-board" class="sudoku-board" role="grid" aria-label="9 by 9 Sudoku grid"></div>
+          <div id="pause-overlay" class="pause-overlay" hidden>
+            <p class="pause-title">Game Paused</p>
+            <button type="button" id="btn-resume" class="btn btn-primary">Resume</button>
+          </div>
+        </div>
+
+        <div id="feedback-bar" class="feedback-bar" role="status" aria-live="polite">
+          <span id="feedback-badge" class="feedback-badge">Ready</span>
+          <span id="feedback-text" class="feedback-text">Select a cell or generate a fresh puzzle to begin.</span>
+        </div>
+      </section>
+
+      <aside class="control-column" aria-label="Game and solver controls">
+        <div class="panel-section">
+          <div class="section-header">
+            <h2>Difficulty</h2>
+            <span id="telemetry-readout" class="telemetry-mono"></span>
+          </div>
+          <div class="difficulty-row" role="group" aria-label="Difficulty level">
+            <button type="button" class="diff-btn" data-diff="easy">Easy</button>
+            <button type="button" class="diff-btn is-active" data-diff="medium">Medium</button>
+            <button type="button" class="diff-btn" data-diff="hard">Hard</button>
+            <button type="button" class="diff-btn" data-diff="expert">Expert</button>
+          </div>
+          <div class="primary-actions-row">
+            <button type="button" id="btn-new" class="btn btn-primary">New Puzzle</button>
+            <button type="button" id="btn-solve" class="btn btn-accent">Solve</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-header">
+            <h2>Number Pad</h2>
+            <span class="shortcut-hint">Keys 1–9 · N notes</span>
+          </div>
+          <div id="numpad" class="numpad" role="group" aria-label="Digit input pad"></div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-header">
+            <h2>Tools</h2>
+          </div>
+          <div class="tool-grid">
+            <button type="button" id="btn-undo" class="tool-btn" title="Undo (Ctrl+Z)">
+              <span class="tool-label">Undo</span>
+              <kbd>Z</kbd>
+            </button>
+            <button type="button" id="btn-redo" class="tool-btn" title="Redo (Ctrl+Y)">
+              <span class="tool-label">Redo</span>
+              <kbd>Y</kbd>
+            </button>
+            <button type="button" id="btn-erase" class="tool-btn" title="Erase cell (Backspace)">
+              <span class="tool-label">Erase</span>
+              <kbd>⌫</kbd>
+            </button>
+            <button type="button" id="btn-notes" class="tool-btn" aria-pressed="false" title="Toggle pencil marks (N)">
+              <span class="tool-label">Notes</span>
+              <kbd>N</kbd>
+            </button>
+            <button type="button" id="btn-autonotes" class="tool-btn" title="Fill all legal pencil marks">
+              <span class="tool-label">Auto-Notes</span>
+              <kbd>A</kbd>
+            </button>
+            <button type="button" id="btn-hint" class="tool-btn" title="Get a logical hint (H)">
+              <span class="tool-label">Smart Hint</span>
+              <kbd>H</kbd>
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-section secondary-strip">
+          <button type="button" id="btn-check" class="btn btn-ghost">Validate</button>
+          <button type="button" id="btn-io" class="btn btn-ghost">Import / Export</button>
+          <button type="button" id="btn-example" class="btn btn-ghost">Classic</button>
+          <button type="button" id="btn-clear" class="btn btn-ghost btn-danger">Clear</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <dialog id="io-dialog" class="modal-dialog" aria-labelledby="io-title">
+    <form method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h3 id="io-title">Import or Export Puzzle</h3>
+        <button type="submit" class="modal-close" aria-label="Close">✕</button>
+      </div>
+      <p class="modal-desc">Paste an 81-character puzzle string (digits <code>1–9</code>, and <code>0</code> or <code>.</code> for blanks) or copy the current board.</p>
+      <textarea id="io-textarea" rows="3" spellcheck="false" placeholder="800000000003600000070090200..."></textarea>
+      <div class="modal-presets">
+        <button type="button" class="preset-link" id="preset-inkala">Load Arto Inkala (Hardest)</button>
+        <button type="button" class="preset-link" id="btn-copy-str">Copy Current</button>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" class="btn btn-ghost">Cancel</button>
+        <button type="button" id="btn-import-apply" class="btn btn-primary">Load Board</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</body>
+</html>
