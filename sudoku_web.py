@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from flask import Flask, jsonify, render_template, request
 
@@ -51,7 +51,7 @@ def _find_conflicts(grid: Grid) -> List[List[int]]:
     bad = set()
     # Rows
     for r in range(9):
-        seen: dict[int, List[int]] = {}
+        seen: Dict[int, List[int]] = {}
         for c in range(9):
             v = grid[r][c]
             if v != 0:
@@ -74,7 +74,7 @@ def _find_conflicts(grid: Grid) -> List[List[int]]:
     # 3x3 Boxes
     for br in range(0, 9, 3):
         for bc in range(0, 9, 3):
-            seen_box: dict[int, List[Tuple[int, int]]] = {}
+            seen_box: Dict[int, List[Tuple[int, int]]] = {}
             for r in range(br, br + 3):
                 for c in range(bc, bc + 3):
                     v = grid[r][c]

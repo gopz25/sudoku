@@ -15,7 +15,7 @@ Grid = List[List[int]]
 
 FULL_MASK = 0x1FF  # 9 bits set for digits 1..9
 ALL_DIGITS = frozenset(range(1, 10))
-POPCOUNT: Tuple[int, ...] = tuple(i.bit_count() for i in range(512))
+POPCOUNT: Tuple[int, ...] = tuple(bin(i).count("1") for i in range(512))
 BIT_TO_DIGIT: Dict[int, int] = {1 << i: i + 1 for i in range(9)}
 BOX_LOOKUP: Tuple[Tuple[int, ...], ...] = tuple(
     tuple((r // 3) * 3 + (c // 3) for c in range(9)) for r in range(9)
